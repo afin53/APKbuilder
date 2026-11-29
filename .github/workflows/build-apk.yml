@@ -1,0 +1,68 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      sign_apk:
+        description: 'Підписати APK? (true/false)'
+        required: true
+        default: 'true'
+      package_name:
+        description: 'Package Name'
+        required: true
+        default: 'com.qwen.generatedapp'
+      app_name:
+        description: 'App Name'
+        required: true
+        default: 'QwenApp'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Завантаження коду репозиторію
+        uses: actions/checkout@v4
+
+      - name: Налаштування JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Налаштування Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Генерація ключів підпису (якщо обрано Signed)
+        if: ${{ github.event.inputs.sign_apk == 'true' }}
+        run: |
+          keytool -genkey -v -keystore debug.keystore \
+            -storepass android -alias androiddebugkey \
+            -keypass android -keyalg RSA -keysize 2048 \
+            -validity 10000 -dname "CN=QwenStudio,O=Android,C=UA"
+
+      - name: Збірка APK через Gradle
+        working-directory: ./android-template
+        run: |
+          gradle wrapper
+          ./gradlew assembleRelease
+
+      - name: Підпис або копіювання APK
+        run: |
+          mkdir -p output
+          UNSIGNED_APK="android-template/app/build/outputs/apk/release/app-release-unsigned.apk"
+          if [ "${{ github.event.inputs.sign_apk }}" == "true" ]; then
+            BUILD_TOOLS=$(ls $ANDROID_HOME/build-tools | sort -V | tail -n 1)
+            $ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner sign \
+              --ks debug.keystore \
+              --ks-pass pass:android \
+              --out "output/${{ github.event.inputs.app_name }}-signed.apk" \
+              "$UNSIGNED_APK"
+          else
+            cp "$UNSIGNED_APK" "output/${{ github.event.inputs.app_name }}-unsigned.apk"
+          fi
+
+      - name: Публікація готового APK в Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: generated-apk
+          path: output/*.apk
